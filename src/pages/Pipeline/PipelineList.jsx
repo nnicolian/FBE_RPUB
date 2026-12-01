@@ -6,11 +6,12 @@ import { useAuth } from '../../context/AuthContext'
 import { canCreateWork, canSeeAllWorks } from '../../lib/roles'
 import { STAGES, KPI_CATEGORIES } from '../../lib/workOptions'
 import PageHeader from '../../components/PageHeader'
+import AuthorListInput, { cleanAuthors } from '../../components/AuthorListInput'
 import { BookOpen } from 'lucide-react'
 
 const EMPTY_WORK = {
   title: '', department: '', research_type: 'Journal Article', submission_status: 'Pre-Submission',
-  lead: '', corresponding: '', venue: '', venue_quality: '', academic_year: '', ethics: 'N/A', kpi_category: 'FT Independent',
+  lead: '', corresponding: '', coauthors: [], venue: '', venue_quality: '', academic_year: '', ethics: 'N/A', kpi_category: 'FT Independent',
   student_name: '', supervisor: ''
 }
 const RESEARCH_TYPES = ['Journal Article', 'Conference Abstract', 'Conference Full Paper', 'Extended Paper / Book Chapter', 'Book', 'Book Chapter', 'Case Study', 'Working Paper', 'Technical / Policy Report', 'Other']
@@ -62,8 +63,9 @@ export default function PipelineList() {
     setCreating(true); setCreateError(null)
     // MS papers: the student is first author and the supervisor co-author (Appendix 5).
     const row = isMs
-      ? { ...draft, lead: draft.student_name.trim(), coauthors: [draft.supervisor], student_name: draft.student_name.trim() }
-      : { ...draft, student_name: '', supervisor: '' }
+      ? { ...draft, lead: draft.student_name.trim(), student_name: draft.student_name.trim(),
+          coauthors: [draft.supervisor, ...cleanAuthors(draft.coauthors, [draft.student_name, draft.supervisor])] }
+      : { ...draft, coauthors: cleanAuthors(draft.coauthors, [draft.lead]), student_name: '', supervisor: '' }
     const { data, error } = await supabase.from('works').insert({
       ...row, departments: [draft.department], created_by: profile?.id
     }).select().single()
@@ -189,6 +191,10 @@ export default function PipelineList() {
                 </div>
               </>
             )}
+            <div>
+              <AuthorListInput label={draft.kpi_category === 'MS Student' ? 'Additional Co-authors' : 'Co-authors'}
+                value={draft.coauthors} onChange={v => setDraft(d => ({ ...d, coauthors: v }))} />
+            </div>
             <div>
               <label>Academic Year</label>
               <select value={draft.academic_year} onChange={e => setDraft(d => ({ ...d, academic_year: e.target.value }))}>

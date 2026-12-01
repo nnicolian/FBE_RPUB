@@ -64,6 +64,7 @@ export default function OverviewTab({ work, health, canEdit, onPatch }) {
     ['Pipeline Phase (automatic)', work.stage || '—'],
     ['Ethics Status', work.ethics || 'N/A'],
     ['Lead / Primary Author', work.lead || '—'],
+    ['Co-authors', (work.coauthors || []).join(', ') || '—'],
     ['Corresponding Author', work.corresponding || '—'],
     ['Venue', work.venue || '—'],
     ['Manuscript ID', work.manuscript_id || '—']
