@@ -146,7 +146,7 @@ function Runner({ toolKey, work, canEdit, onPatchWork, onSaved, outputs }) {
 
   useEffect(() => {
     supabase.from('venues').select('*').eq('active', true).order('name').then(({ data }) => setVenues(data || []))
-    supabase.from('researchers').select('id, name, department, research_areas, active, profile_id').eq('active', true).then(({ data }) => setResearchers(data || []))
+    supabase.from('researchers').select('id, name, type, department, research_areas, active, profile_id').eq('active', true).then(({ data }) => setResearchers(data || []))
   }, [])
 
   const me = researchers.find((r) => r.profile_id === profile?.id)
@@ -179,21 +179,14 @@ function Runner({ toolKey, work, canEdit, onPatchWork, onSaved, outputs }) {
       const numbered = numberSources(list, 60)
       const sidByOa = new Map(numbered.map((s) => [s.openalex, s.sid]))
       const earlier = work ? earlierContext(outputs, toolKey, 1800, (src) => sidByOa.get(src.openalex)) : []
-      // Faculty context: the Venue Library entries that matter for this tool, and colleagues for collaborator suggestions.
+      // Faculty context: the Venue Library entries that matter for this tool (colleagues are never sent to the AI).
       const venueNames = new Set([...journals, ...topVenues(numbered, 12).map((v) => v.name)].map((n) => n.toLowerCase()))
       const relevantVenues = ['landscape', 'ladder', 'fit', 'guidelines', 'cover', 'retarget'].includes(toolKey)
         ? venues.filter((v) => venueNames.has((v.full_name || '').toLowerCase()) || venueNames.has((v.name || '').toLowerCase())).slice(0, 25)
         : []
-      let colleagues = []
-      if (toolKey === 'collaborators') {
-        const { data: ws } = await supabase.from('works').select('title, lead, stage').neq('stage', 'Published')
-        colleagues = researchers.filter((r) => r.profile_id !== profile?.id).map((r) => ({
-          ...r, papers: (ws || []).filter((w) => (w.lead || '').toLowerCase() === (r.name || '').toLowerCase()).map((w) => w.title).slice(0, 4),
-        })).filter((r) => r.research_areas || r.papers.length).slice(0, 40)
-      }
       const req = buildRequest(toolKey, {
-        topic, work, researcher: me ? { name: me.name, research_areas: me.research_areas } : null,
-        colleagues, venues: relevantVenues, journals, journalInfo, reviews: needsReviews ? reviews : '', sources: numbered,
+        topic, work, researcher: me ? { name: me.name, research_areas: (me.research_areas || []).join(', ') } : null,
+        venues: relevantVenues, journals, journalInfo, reviews: needsReviews ? reviews : '', sources: numbered,
         decisions: work?.navigator_decisions || {}, earlier,
       })
       setSources(numbered); setRequest(req); setStep('request')
@@ -234,6 +227,8 @@ function Runner({ toolKey, work, canEdit, onPatchWork, onSaved, outputs }) {
         <p className="text-sm text-slate-500">{tool.blurb}</p>
       </div>
       {error && <p className="rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-700">{error}</p>}
+
+      {toolKey === 'collaborators' && <InternalMatches researchers={researchers} me={me} topic={topic} work={work} />}
 
       {/* 1. Inputs */}
       {(step === 'inputs' || step === 'gathering') && (
@@ -653,6 +648,49 @@ function SharePanel({ o, people, onChanged, startOpen = false }) {
           <button className="btn btn-ghost !py-1 text-xs" disabled={!paper} onClick={attach}>Attach</button>
         </div>
       </div>
+    </div>
+  )
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Internal collaborator matches, worked out in the app (nothing about colleagues goes into the AI request):
+// colleagues who share research areas with you, and colleagues leading active papers (that you can see) close to the topic.
+const STOP = new Set(('the and for with from into over under about between among within their this that these those using based study analysis ' +
+  'effect effects impact role case evidence approach towards toward among of in on to a an is are by at as or its').split(' '))
+const wordsOf = (t) => new Set((t || '').toLowerCase().replace(/[^a-z0-9\s-]/g, ' ').split(/\s+/).filter((w) => w.length > 3 && !STOP.has(w)))
+
+function InternalMatches({ researchers, me, topic, work }) {
+  const [papers, setPapers] = useState([])
+  useEffect(() => {
+    supabase.from('works').select('id, title, lead, stage').neq('stage', 'Published').then(({ data }) => setPapers(data || []))
+  }, [])
+  const matches = useMemo(() => {
+    const mine = new Set(me?.research_areas || [])
+    const topicWords = wordsOf(topic)
+    return researchers.filter((r) => r.id !== me?.id && ['Internal', 'Part-time'].includes(r.type || 'Internal')).map((r) => {
+      const shared = (r.research_areas || []).filter((a) => mine.has(a))
+      const close = papers.filter((p) => p.id !== work?.id && (p.lead || '').toLowerCase() === (r.name || '').toLowerCase())
+        .filter((p) => { const w = wordsOf(p.title); let n = 0; for (const x of w) if (topicWords.has(x)) n++; return n >= 2 })
+      return { r, shared, close, score: shared.length * 2 + close.length * 3 }
+    }).filter((m) => m.score > 0).sort((a, b) => b.score - a.score).slice(0, 12)
+  }, [researchers, me, papers, topic, work?.id])
+
+  return (
+    <div className="rounded-lg border border-slate-200 bg-slate-50 p-3 space-y-2">
+      <p className="text-sm font-semibold flex items-center gap-1.5"><Users className="h-4 w-4 text-accent-600" /> Colleagues here who may fit</p>
+      <p className="text-xs text-slate-500">Worked out by the app from the Researchers list (shared research areas) and active papers close to the topic. Nothing about colleagues is sent to your AI.</p>
+      {!me?.research_areas?.length && <p className="text-xs text-amber-700">Your own research areas aren't filled in, so only topic matches are shown.</p>}
+      {matches.length === 0 ? <p className="text-sm text-slate-400">No matching colleagues found.</p> : (
+        <ul className="space-y-1.5">
+          {matches.map(({ r, shared, close }) => (
+            <li key={r.id} className="text-sm">
+              <span className="font-semibold">{r.name}</span>{r.department && <span className="text-slate-500"> · {r.department}</span>}
+              {shared.length > 0 && <span className="block text-xs text-slate-600">Shared areas: {shared.join(', ')}</span>}
+              {close.length > 0 && <span className="block text-xs text-slate-600">Related active papers: {close.slice(0, 3).map((p) => p.title).join('; ')}</span>}
+            </li>
+          ))}
+        </ul>
+      )}
     </div>
   )
 }
