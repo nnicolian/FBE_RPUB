@@ -161,6 +161,7 @@ function Runner({ toolKey, work, canEdit, onPatchWork, onSaved, outputs }) {
     && (!needsReviews || reviews.trim().length > 20) && (!needsDraft || consented)
 
   const [candidates, setCandidates] = useState([])
+  const [notice, setNotice] = useState(null)   // information, not an error (shown in amber)
   const [journalInfo, setJournalInfo] = useState([])
   const savedSet = work?.navigator_decisions?.source_set
   const [useSaved, setUseSaved] = useState(!!savedSet?.ids?.length)
@@ -169,7 +170,7 @@ function Runner({ toolKey, work, canEdit, onPatchWork, onSaved, outputs }) {
   // Step 1a: gather candidate papers (OpenAlex search + Semantic Scholar, the paper's saved list, target journals,
   // and sources earlier results relied on), then let the researcher review them.
   async function gather() {
-    setError(null); setStep('gathering')
+    setError(null); setNotice(null); setStep('gathering')
     try {
       const [found, s2] = await Promise.all([searchTopic(topic), semanticScholar(topic)])
       const jInfo = []
@@ -192,7 +193,7 @@ function Runner({ toolKey, work, canEdit, onPatchWork, onSaved, outputs }) {
       list = mergeCandidates(list, found, { include: !fresh })
       list = mergeCandidates(list, s2.papers, { include: !fresh })
       setCandidates(list); setJournalInfo(jInfo)
-      if (s2.error) setError(`${s2.error} — showing OpenAlex results only. You can try "Find more like the starred" later.`)
+      if (s2.error) setNotice(`${s2.error}, so this list has OpenAlex results only. You can try "Find more like the starred" later.`)
       setStep('review')
     } catch (e) {
       setError(`Could not gather sources: ${e.message || e}`); setStep('inputs')
@@ -202,7 +203,7 @@ function Runner({ toolKey, work, canEdit, onPatchWork, onSaved, outputs }) {
   // Step 1b: number the reviewed sources and build the request for the researcher's own AI.
   function build(chosen) {
     setError(null)
-    const numbered = numberSources(chosen.map(({ included, seed, ...rest }) => rest), MAX_SOURCES)
+    const numbered = numberSources(chosen.map(({ included, seed, fresh, ...rest }) => rest), MAX_SOURCES)
     const sidByOa = new Map(numbered.map((s) => [s.openalex, s.sid]))
     const earlier = work ? earlierContext(outputs, toolKey, 1800, (src) => sidByOa.get(src.openalex)) : []
     // Faculty context: the Venue Library entries that matter for this tool (colleagues are never sent to the AI).
@@ -259,6 +260,7 @@ function Runner({ toolKey, work, canEdit, onPatchWork, onSaved, outputs }) {
         <p className="text-sm text-slate-500">{tool.blurb}</p>
       </div>
       {error && <p className="rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-700">{error}</p>}
+      {notice && step === 'review' && <p className="rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-800">{notice}</p>}
 
       {toolKey === 'collaborators' && <InternalMatches researchers={researchers} me={me} topic={topic} work={work} />}
 
