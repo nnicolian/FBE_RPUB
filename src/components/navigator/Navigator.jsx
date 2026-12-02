@@ -6,7 +6,8 @@ import {
 import { supabase } from '../../lib/supabaseClient'
 import { useAuth } from '../../context/AuthContext'
 import { useToast } from '../../context/ToastContext'
-import { searchTopic, journalRecent, numberSources, topVenues, doiUrl } from '../../lib/navigator/scholarly'
+import { searchTopic, journalRecent, numberSources, topVenues, doiUrl, semanticScholar, worksByIds } from '../../lib/navigator/scholarly'
+import SourceReview, { mergeCandidates, MAX_SOURCES } from './SourceReview'
 import {
   TOOLS, STAGE_ORDER, toolByKey, stageOf, buildRequest, verifyAnswer, DECISION_FIELDS, earlierContext, earlierCitedSources, toBibtex, toRis,
 } from '../../lib/navigator/tools'
@@ -45,7 +46,7 @@ export default function NavigatorWorkspace({ work = null, canEdit = false, onPat
       <div className="note text-sm flex items-start gap-2">
         <Compass className="h-4 w-4 text-accent-600 shrink-0 mt-0.5" />
         <span>
-          <b>Research Navigator</b> gathers verified scholarly sources (OpenAlex, with DOIs) and prepares a request for <b>your own AI</b> — your AUST ChatGPT, or Claude.
+          <b>Research Navigator</b> gathers verified scholarly sources (OpenAlex and Semantic Scholar, with DOIs), lets you review them, and prepares a request for <b>your own AI</b> — your AUST ChatGPT, or Claude.
           Paste its answer back and every reference is checked against those sources before it's saved{work ? ' to this paper' : ''}.
           It advises and assesses; it doesn't write your manuscript. Remember to follow the journal's AI-disclosure rules.
           <span className="mt-1.5 flex items-start gap-1.5 text-xs text-slate-500">
@@ -134,7 +135,7 @@ function Runner({ toolKey, work, canEdit, onPatchWork, onSaved, outputs }) {
   const [reviews, setReviews] = useState('')
   const [venues, setVenues] = useState([])
   const [researchers, setResearchers] = useState([])
-  const [step, setStep] = useState('inputs') // inputs → gathering → request → check → saved
+  const [step, setStep] = useState('inputs') // inputs → gathering → review → request → check → saved
   const [sources, setSources] = useState([])
   const [request, setRequest] = useState('')
   const [copied, setCopied] = useState(false)
@@ -159,40 +160,71 @@ function Runner({ toolKey, work, canEdit, onPatchWork, onSaved, outputs }) {
   const ready = topic.trim().length > 3 && (!needsJournal || journals.length >= 1) && (!needsJournals || journals.length >= 1)
     && (!needsReviews || reviews.trim().length > 20) && (!needsDraft || consented)
 
+  const [candidates, setCandidates] = useState([])
+  const [journalInfo, setJournalInfo] = useState([])
+  const savedSet = work?.navigator_decisions?.source_set
+  const [useSaved, setUseSaved] = useState(!!savedSet?.ids?.length)
+  const [termsCopied, setTermsCopied] = useState(false)
+
+  // Step 1a: gather candidate papers (OpenAlex search + Semantic Scholar, the paper's saved list, target journals,
+  // and sources earlier results relied on), then let the researcher review them.
   async function gather() {
     setError(null); setStep('gathering')
     try {
-      let list = await searchTopic(topic)
-      const journalInfo = []
+      const [found, s2] = await Promise.all([searchTopic(topic), semanticScholar(topic)])
+      const jInfo = []
+      let journalPapers = []
       if (needsJournal || needsJournals) {
         for (const j of journals.slice(0, 5)) {
           const r = await journalRecent(j, topic, { n: 6 })
-          if (r.journal) journalInfo.push(r.journal)
-          list = [...r.papers, ...list]
+          if (r.journal) jInfo.push(r.journal)
+          journalPapers = [...journalPapers, ...r.papers]
         }
       }
-      // Sources the paper's earlier results relied on come first, so the next answer can build on them.
-      const prior = work ? earlierCitedSources(outputs, toolKey, 20) : []
-      list = [...prior, ...list]
-      const seen = new Set()
-      list = list.filter((s) => { const k = s.openalex; if (seen.has(k)) return false; seen.add(k); return true })
-      const numbered = numberSources(list, 60)
-      const sidByOa = new Map(numbered.map((s) => [s.openalex, s.sid]))
-      const earlier = work ? earlierContext(outputs, toolKey, 1800, (src) => sidByOa.get(src.openalex)) : []
-      // Faculty context: the Venue Library entries that matter for this tool (colleagues are never sent to the AI).
-      const venueNames = new Set([...journals, ...topVenues(numbered, 12).map((v) => v.name)].map((n) => n.toLowerCase()))
-      const relevantVenues = ['landscape', 'ladder', 'fit', 'guidelines', 'cover', 'retarget'].includes(toolKey)
-        ? venues.filter((v) => venueNames.has((v.full_name || '').toLowerCase()) || venueNames.has((v.name || '').toLowerCase())).slice(0, 25)
-        : []
-      const req = buildRequest(toolKey, {
-        topic, work, researcher: me ? { name: me.name, research_areas: (me.research_areas || []).join(', ') } : null,
-        venues: relevantVenues, journals, journalInfo, reviews: needsReviews ? reviews : '', sources: numbered,
-        decisions: work?.navigator_decisions || {}, earlier,
-      })
-      setSources(numbered); setRequest(req); setStep('request')
+      const saved = work && useSaved && savedSet?.ids?.length ? await worksByIds(savedSet.ids, 'saved') : []
+      const seedIds = new Set(savedSet?.seeds || [])
+      const prior = work ? earlierCitedSources(outputs, toolKey, 20).map((x) => ({ ...x, origin: 'earlier' })) : []
+      // With a saved list, it is the starting point: fresh search results are listed but not ticked.
+      const fresh = saved.length > 0
+      let list = mergeCandidates([], saved.map((x) => ({ ...x, seed: seedIds.has(x.openalex) })), { include: true })
+      list = mergeCandidates(list, journalPapers, { include: true })
+      list = mergeCandidates(list, prior, { include: true })
+      list = mergeCandidates(list, found, { include: !fresh })
+      list = mergeCandidates(list, s2.papers, { include: !fresh })
+      setCandidates(list); setJournalInfo(jInfo)
+      if (s2.error) setError(`${s2.error} — showing OpenAlex results only. You can try "Find more like the starred" later.`)
+      setStep('review')
     } catch (e) {
       setError(`Could not gather sources: ${e.message || e}`); setStep('inputs')
     }
+  }
+
+  // Step 1b: number the reviewed sources and build the request for the researcher's own AI.
+  function build(chosen) {
+    setError(null)
+    const numbered = numberSources(chosen.map(({ included, seed, ...rest }) => rest), MAX_SOURCES)
+    const sidByOa = new Map(numbered.map((s) => [s.openalex, s.sid]))
+    const earlier = work ? earlierContext(outputs, toolKey, 1800, (src) => sidByOa.get(src.openalex)) : []
+    // Faculty context: the Venue Library entries that matter for this tool (colleagues are never sent to the AI).
+    const venueNames = new Set([...journals, ...topVenues(numbered, 12).map((v) => v.name)].map((n) => n.toLowerCase()))
+    const relevantVenues = ['landscape', 'ladder', 'fit', 'guidelines', 'cover', 'retarget'].includes(toolKey)
+      ? venues.filter((v) => venueNames.has((v.full_name || '').toLowerCase()) || venueNames.has((v.name || '').toLowerCase())).slice(0, 25)
+      : []
+    const req = buildRequest(toolKey, {
+      topic, work, researcher: me ? { name: me.name, research_areas: (me.research_areas || []).join(', ') } : null,
+      venues: relevantVenues, journals, journalInfo, reviews: needsReviews ? reviews : '', sources: numbered,
+      decisions: work?.navigator_decisions || {}, earlier,
+    })
+    setSources(numbered); setRequest(req); setStep('request')
+  }
+
+  // Optional: ask your own AI for the field's search terms, then paste them into the topic box.
+  async function copyTermsPrompt() {
+    const p = `I am searching the academic literature (OpenAlex / Semantic Scholar) on this research interest:\n"${topic.trim()}"\n\n` +
+      'Suggest 5 to 8 search phrases that researchers in business and economics actually use for it (established terms, synonyms, ' +
+      'and the names of the main constructs or theories). Each phrase 2 to 5 words. Reply with the phrases only, on one line, separated by semicolons.'
+    try { await navigator.clipboard.writeText(p); setTermsCopied(true); setTimeout(() => setTermsCopied(false), 2500) }
+    catch { setError('Copy failed. Ask your AI for 5 to 8 search phrases for your topic, separated by semicolons.') }
   }
 
   async function copy() {
@@ -273,17 +305,35 @@ function Runner({ toolKey, work, canEdit, onPatchWork, onSaved, outputs }) {
               </div>
             )
           )}
+          <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
+            <button type="button" className="btn btn-ghost !py-1 text-xs" disabled={topic.trim().length < 4} onClick={copyTermsPrompt}>
+              {termsCopied ? <><Check className="h-3.5 w-3.5" /> Copied</> : <><Copy className="h-3.5 w-3.5" /> Help me find search terms</>}
+            </button>
+            <span>Optional: paste this into your AI, then replace the topic above with the phrases it returns (separated by semicolons). Each phrase is searched separately.</span>
+          </div>
+          {work && savedSet?.ids?.length > 0 && (
+            <label className="flex items-center gap-2 text-sm font-normal">
+              <input type="checkbox" checked={useSaved} onChange={(e) => setUseSaved(e.target.checked)} />
+              Start from this paper's saved source list ({savedSet.ids.length} papers, saved {new Date(savedSet.saved_at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })})
+            </label>
+          )}
           <button className="btn btn-blue" disabled={!ready || step === 'gathering'} onClick={gather}>
-            {step === 'gathering' ? <><Loader2 className="h-4 w-4 animate-spin" /> Searching the literature…</> : <><Search className="h-4 w-4" /> Gather sources &amp; prepare the request</>}
+            {step === 'gathering' ? <><Loader2 className="h-4 w-4 animate-spin" /> Searching the literature…</> : <><Search className="h-4 w-4" /> Gather sources</>}
           </button>
         </div>
+      )}
+
+      {/* 1b. Review the sources */}
+      {step === 'review' && (
+        <SourceReview candidates={candidates} setCandidates={setCandidates} topic={topic} venues={venues}
+          work={work} canEdit={canEdit} onPatchWork={onPatchWork} onBuild={build} onBack={() => setStep('inputs')} />
       )}
 
       {/* 2. Request */}
       {(step === 'request' || step === 'check') && (
         <div className="space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <p className="text-sm text-slate-600">{work && (outputs.length > 0 || Object.keys(work.navigator_decisions || {}).length > 0) && <span className="block text-xs text-accent-700 mb-1">Includes this paper's decisions and earlier results, so the answer builds on them.</span>}<b>Step 1.</b> Copy this request{needsDraft ? ', open your AI, attach the manuscript file' : ' into your AI'} and send it. {sources.length} verified sources are included.
+            <p className="text-sm text-slate-600">{work && (outputs.length > 0 || Object.keys(work.navigator_decisions || {}).length > 0) && <span className="block text-xs text-accent-700 mb-1">Includes this paper's decisions and earlier results, so the answer builds on them.</span>}<b>Step 2.</b> Copy this request{needsDraft ? ', open your AI, attach the manuscript file' : ' into your AI'} and send it. {sources.length} verified sources are included.
               <span className="block text-[11px] text-slate-400">Copying and pasting is temporary: once the direct AI connection is added, this runs in one click.</span></p>
             <div className="flex gap-2">
               <button className="btn btn-blue" onClick={copy}>{copied ? <><Check className="h-4 w-4" /> Copied</> : <><Copy className="h-4 w-4" /> Copy request</>}</button>
@@ -295,12 +345,13 @@ function Runner({ toolKey, work, canEdit, onPatchWork, onSaved, outputs }) {
             <summary className="cursor-pointer px-3 py-2 text-xs font-semibold text-slate-500">Show the request ({Math.round(request.length / 1000)}k characters) and the sources</summary>
             <textarea readOnly className="min-h-[220px] font-mono text-[11px] border-0" value={request} />
           </details>
-          <label><b>Step 2.</b> Paste your AI's answer here
+          <label>Then paste your AI's answer here
             <textarea className="min-h-[200px]" value={answer} onChange={(e) => { setAnswer(e.target.value); if (step === 'check') setStep('request') }} placeholder="Paste the whole answer…" />
           </label>
           <div className="flex flex-wrap items-center gap-2">
             <select className="!w-auto" value={ai} onChange={(e) => setAi(e.target.value)}>{AIS.map((a) => <option key={a}>{a}</option>)}</select>
             <button className="btn btn-blue" disabled={answer.trim().length < 50} onClick={runCheck}><ClipboardPaste className="h-4 w-4" /> Check the answer</button>
+            <button className="btn btn-ghost" onClick={() => { setStep('review'); setAnswer(''); setCheck(null) }}>Back to the sources</button>
             <button className="btn btn-ghost" onClick={() => { setStep('inputs'); setAnswer(''); setCheck(null) }}>Start over</button>
           </div>
         </div>
