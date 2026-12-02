@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react'
-import { Star, Search, Loader2, Plus, Save, Filter, ExternalLink, Sparkles } from 'lucide-react'
+import { Star, Search, Loader2, Plus, Save, Filter, ExternalLink, Sparkles, CheckSquare, Square } from 'lucide-react'
 import { findPaper, snowball, semanticScholar, searchTopic, topTopics, doiUrl } from '../../lib/navigator/scholarly'
 
 // Review sources — between gathering and building the request. The researcher sees every candidate paper, unticks
@@ -51,7 +51,9 @@ export default function SourceReview({ candidates, setCandidates, topic, venues,
 
   const venueNames = useMemo(() => new Set(venues.flatMap((v) => [v.full_name, v.name]).filter(Boolean).map((n) => n.toLowerCase())), [venues])
   const qualityKnown = useMemo(() => candidates.some((c) => c.venue_core !== null && c.venue_core !== undefined), [candidates])
-  const topics = useMemo(() => topTopics(candidates), [candidates])
+  const topics = useMemo(() => topTopics(candidates, 12), [candidates])
+  // Most common topics first; papers in rare (often off-topic) topics sink to the bottom of the list.
+  const topicRank = useMemo(() => new Map(topTopics(candidates, 500).map((t, i) => [t.id, i])), [candidates])
 
   const passes = (c) => {
     if (KEEP.has(c.origin) || c.seed) return true
@@ -61,17 +63,22 @@ export default function SourceReview({ candidates, setCandidates, topic, venues,
     if (minCites && (c.cites || 0) < +minCites) return false
     const k = c.type === 'article' ? 'article' : c.type === 'review' ? 'review' : 'other'
     if (!kinds[k]) return false
-    if (topicFilter && c.topic?.id !== topicFilter) return false
+    if (topicFilter && c.topic?.id !== topicFilter && !c.fresh) return false
     return true
   }
   const visible = candidates.filter(passes)
-    .sort((a, b) => (b.seed - a.seed) || ((ORIGIN_RANK[a.origin] ?? 9) - (ORIGIN_RANK[b.origin] ?? 9)) || (b.cites - a.cites))
+    .sort((a, b) => (b.seed - a.seed) || ((b.fresh ? 1 : 0) - (a.fresh ? 1 : 0))
+      || ((KEEP.has(b.origin) ? 1 : 0) - (KEEP.has(a.origin) ? 1 : 0))
+      || ((topicRank.get(a.topic?.id) ?? 999) - (topicRank.get(b.topic?.id) ?? 999)) || (b.cites - a.cites))
   const hidden = candidates.length - visible.length
   const selected = visible.filter((c) => c.included)
   const seeds = candidates.filter((c) => c.seed)
 
   const patch = (id, fields) => setCandidates((list) => list.map((c) => (c.openalex === id ? { ...c, ...fields } : c)))
   const setAll = (v) => { const ids = new Set(visible.map((c) => c.openalex)); setCandidates((list) => list.map((c) => (ids.has(c.openalex) ? { ...c, included: v } : c))) }
+  // Tick or untick every paper of one research topic (whether or not it is shown).
+  const setTopic = (id, v) => setCandidates((list) => list.map((c) => (c.topic?.id === id ? { ...c, included: v } : c)))
+  const tickedIn = (id) => candidates.filter((c) => c.topic?.id === id && c.included).length
 
   async function run(label, fn) {
     setBusy(label); setNote('')
@@ -81,9 +88,10 @@ export default function SourceReview({ candidates, setCandidates, topic, venues,
 
   const expand = () => run('Expanding from your starred papers', async () => {
     const [snow, s2] = await Promise.all([snowball(seeds), semanticScholar(topic, seeds)])
-    setCandidates((list) => mergeCandidates(list, [...snow, ...s2.papers], { include: true }))
+    // New papers are marked "new" and stay visible even under a topic filter, so they can be reviewed.
+    setCandidates((list) => mergeCandidates(list.map(({ fresh, ...c }) => c), [...snow, ...s2.papers].map((p) => ({ ...p, fresh: true })), { include: true }))
     const added = new Set([...snow, ...s2.papers].map((p) => p.openalex)).size
-    setNote(`Found ${added} papers around your starred ones${s2.error ? ` (${s2.error} — OpenAlex results only)` : ''}. New papers are ticked; untick any you don't want.`)
+    setNote(`Found ${added} papers around your starred ones${s2.error ? ` (${s2.error}, so OpenAlex results only)` : ''}. New papers are ticked and marked "new" at the top of the list; untick any you don't want (already-listed papers are not repeated).`)
   })
 
   const searchWithinTopic = (t) => run(`Searching within "${t.name}"`, async () => {
@@ -148,12 +156,14 @@ export default function SourceReview({ candidates, setCandidates, topic, venues,
         </p>
         {topics.length > 0 && (
           <div className="flex flex-wrap items-center gap-1.5 text-xs">
-            <span className="text-slate-500">Research topics in this list:</span>
+            <span className="text-slate-500">Research topics in this list (click a name to show only it · <CheckSquare className="inline h-3 w-3" /> tick all · <Square className="inline h-3 w-3" /> untick all · ＋ search for more):</span>
             <button className={`badge ${!topicFilter ? 'badge-purple' : 'badge-gray'}`} onClick={() => setTopicFilter('')}>All</button>
             {topics.map((t) => (
               <span key={t.id} className="inline-flex items-center gap-0.5">
-                <button className={`badge ${topicFilter === t.id ? 'badge-purple' : 'badge-gray'}`} onClick={() => setTopicFilter(topicFilter === t.id ? '' : t.id)} title="Show only this topic">{t.name} ({t.count})</button>
-                <button className="text-accent-700 hover:underline" disabled={!!busy} onClick={() => searchWithinTopic(t)} title="Search again within this topic only">＋</button>
+                <button className={`badge ${topicFilter === t.id ? 'badge-purple' : 'badge-gray'}`} onClick={() => setTopicFilter(topicFilter === t.id ? '' : t.id)} title="Show only this topic">{t.name} ({tickedIn(t.id)}/{t.count} ticked)</button>
+                <button className="text-emerald-700" onClick={() => setTopic(t.id, true)} title="Tick all papers in this topic"><CheckSquare className="h-3.5 w-3.5" /></button>
+                <button className="text-rose-600" onClick={() => setTopic(t.id, false)} title="Untick all papers in this topic"><Square className="h-3.5 w-3.5" /></button>
+                <button className="text-accent-700 hover:underline" disabled={!!busy} onClick={() => searchWithinTopic(t)} title="Search again within this topic only (adds more papers)">＋</button>
               </span>
             ))}
           </div>
@@ -201,7 +211,7 @@ export default function SourceReview({ candidates, setCandidates, topic, venues,
               <p className="text-xs text-slate-500">{c.authors.slice(0, 3).join(', ')}{c.authors.length > 3 ? ' et al.' : ''} ({c.year || 'n.d.'}) · {c.venue || '—'} · {c.cites} citations
                 {qualityOf(c, venueNames) === true && <span className="ml-1 text-emerald-700">· indexed</span>}
               </p>
-              <p className="text-[11px] text-slate-400">{ORIGIN_LABELS[c.origin] || c.origin}{c.topic ? ` · ${c.topic.name}` : ''}</p>
+              <p className="text-[11px] text-slate-400">{c.fresh && <span className="badge badge-green mr-1">new</span>}{ORIGIN_LABELS[c.origin] || c.origin}{c.topic ? ` · ${c.topic.name}` : ''}</p>
             </div>
           </div>
         ))}
