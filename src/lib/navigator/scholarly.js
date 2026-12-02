@@ -4,7 +4,7 @@
 
 const BASE = 'https://api.openalex.org'
 const MAILTO = 'nnicolian@aust.edu.lb'
-const SELECT = 'id,doi,display_name,publication_year,cited_by_count,authorships,primary_location,abstract_inverted_index,type,open_access'
+const SELECT = 'id,doi,display_name,publication_year,cited_by_count,authorships,primary_location,abstract_inverted_index,type,open_access,primary_topic'
 
 async function get(path, params) {
   const qs = new URLSearchParams({ ...params, mailto: MAILTO })
@@ -36,24 +36,129 @@ function toSource(w) {
     cites: w.cited_by_count || 0,
     open_access: !!w.open_access?.is_oa,
     abstract: abstractOf(w.abstract_inverted_index),
+    type: w.type || '',
+    venue_type: src?.type || '',
+    venue_core: typeof src?.is_core === 'boolean' ? src.is_core : null,   // OpenAlex "core" journal (stand-in for Scopus/WoS-level coverage)
+    topic: w.primary_topic ? { id: (w.primary_topic.id || '').split('/').pop(), name: w.primary_topic.display_name } : null,
   }
 }
 
-/** Most relevant papers on a topic: a mix of the most cited (foundations) and recent highly cited (current work). */
-export async function searchTopic(query, { foundational = 25, recent = 25, sinceYears = 4 } = {}) {
+const shortId = (id) => (id || '').split('/').pop()
+const tag = (list, origin) => list.map((x) => ({ ...x, origin }))
+
+/** Search phrases in a topic: "a; b; c" (e.g. terms suggested by the researcher's AI) are searched one by one. */
+export const phrasesOf = (query) => (query || '').split(/[;\n]/).map((x) => x.trim()).filter((x) => x.length > 2).slice(0, 8)
+
+/**
+ * Most relevant papers on a topic: a mix of the most cited (foundations) and recent highly cited (current work).
+ * Several phrases ("a; b; c") are searched separately and merged. topicId narrows to one OpenAlex research topic.
+ */
+export async function searchTopic(query, { foundational = 25, recent = 25, sinceYears = 4, topicId = null } = {}) {
   const since = `${new Date().getFullYear() - sinceYears}-01-01`
-  const [a, b] = await Promise.all([
-    get('/works', { search: query, 'per-page': String(foundational), sort: 'cited_by_count:desc', select: SELECT, filter: 'type:article|review|book-chapter' }),
-    get('/works', { search: query, 'per-page': String(recent), sort: 'relevance_score:desc', select: SELECT, filter: `from_publication_date:${since},type:article|review` }),
+  const phrases = phrasesOf(query)
+  const list = phrases.length > 1 ? phrases : [query]
+  const per = (n) => String(Math.max(6, Math.ceil(n / list.length) + 2))
+  const tf = topicId ? `,topics.id:${topicId}` : ''
+  const calls = list.flatMap((q) => [
+    get('/works', { search: q, 'per-page': per(foundational), sort: 'cited_by_count:desc', select: SELECT, filter: `type:article|review|book-chapter${tf}` }),
+    get('/works', { search: q, 'per-page': per(recent), sort: 'relevance_score:desc', select: SELECT, filter: `from_publication_date:${since},type:article|review${tf}` }),
   ])
+  const res = await Promise.all(calls)
   const seen = new Set()
   const out = []
-  for (const w of [...(a.results || []), ...(b.results || [])]) {
+  for (const w of res.flatMap((r) => r.results || [])) {
     if (seen.has(w.id)) continue
     seen.add(w.id)
-    out.push(toSource(w))
+    out.push({ ...toSource(w), origin: 'search' })
   }
   return out
+}
+
+/** Works by OpenAlex id (W…), in batches. */
+export async function worksByIds(ids, origin = 'saved') {
+  const uniq = [...new Set(ids.map(shortId).filter(Boolean))]
+  const out = []
+  for (let i = 0; i < uniq.length; i += 50) {
+    const r = await get('/works', { filter: `ids.openalex:${uniq.slice(i, i + 50).join('|')}`, 'per-page': '50', select: SELECT })
+    out.push(...(r.results || []).map(toSource))
+  }
+  const order = new Map(uniq.map((id, i) => [id, i]))
+  return tag(out.sort((a, b) => (order.get(shortId(a.openalex)) ?? 0) - (order.get(shortId(b.openalex)) ?? 0)), origin)
+}
+
+/** Works by DOI, in batches (DOIs without an OpenAlex record are dropped: every source must be verifiable). */
+export async function worksByDois(dois, origin) {
+  const uniq = [...new Set(dois.map((d) => (d || '').toLowerCase().replace(/^https?:\/\/(dx\.)?doi\.org\//, '').trim()).filter((d) => d.startsWith('10.')))]
+  const out = []
+  for (let i = 0; i < uniq.length; i += 40) {
+    const r = await get('/works', { filter: `doi:${uniq.slice(i, i + 40).join('|')}`, 'per-page': '50', select: SELECT })
+    out.push(...(r.results || []).map(toSource))
+  }
+  return tag(out, origin)
+}
+
+/** A paper the researcher adds: by DOI (exact) or by title (best matches to choose from). */
+export async function findPaper(input) {
+  const doi = (input || '').match(/10\.\d{4,9}\/\S+/)
+  if (doi) return worksByDois([doi[0].replace(/[.,;]+$/, '')], 'added')
+  const r = await get('/works', { search: input, 'per-page': '5', select: SELECT })
+  return tag((r.results || []).map(toSource), 'added')
+}
+
+/**
+ * Citation snowballing from the starred (seed) papers: the works they cite most often (foundations) and
+ * the most cited recent works citing them (current work).
+ */
+export async function snowball(seeds, { refs = 25, citing = 8, sinceYears = 6 } = {}) {
+  const ids = seeds.map((s) => shortId(s.openalex)).filter(Boolean).slice(0, 8)
+  if (!ids.length) return []
+  const r = await get('/works', { filter: `ids.openalex:${ids.join('|')}`, 'per-page': '50', select: 'id,referenced_works' })
+  const count = new Map()
+  for (const w of r.results || []) for (const ref of w.referenced_works || []) { const k = shortId(ref); count.set(k, (count.get(k) || 0) + 1) }
+  const topRefs = [...count.entries()].filter(([k]) => !ids.includes(k)).sort((a, b) => b[1] - a[1]).slice(0, refs).map(([k]) => k)
+  const since = `${new Date().getFullYear() - sinceYears}-01-01`
+  const [refWorks, ...citingLists] = await Promise.all([
+    topRefs.length ? worksByIds(topRefs, 'reference') : Promise.resolve([]),
+    ...ids.slice(0, 5).map((id) => get('/works', { filter: `cites:${id},from_publication_date:${since}`, sort: 'cited_by_count:desc', 'per-page': String(citing), select: SELECT })),
+  ])
+  return [...refWorks, ...citingLists.flatMap((l) => tag((l.results || []).map(toSource), 'citing'))]
+}
+
+// Semantic Scholar (free; searches by meaning and recommends similar papers). Used to FIND papers only: every hit is
+// looked up again in OpenAlex by DOI, so all sources keep the same verified record. Busy or unavailable → skipped.
+const S2 = 'https://api.semanticscholar.org'
+async function s2get(url) {
+  const res = await fetch(url)
+  if (!res.ok) throw new Error(res.status === 429 ? 'Semantic Scholar is busy right now' : `Semantic Scholar ${res.status}`)
+  return res.json()
+}
+const s2dois = (papers) => (papers || []).map((p) => p.externalIds?.DOI).filter(Boolean)
+
+/** Semantic Scholar: relevance search on the topic, plus papers recommended from up to 3 starred seeds. */
+export async function semanticScholar(query, seeds = [], { limit = 40 } = {}) {
+  const dois = []
+  let error = null
+  try {
+    const q = phrasesOf(query).join(' ') || query
+    const r = await s2get(`${S2}/graph/v1/paper/search?${new URLSearchParams({ query: q.slice(0, 300), limit: String(limit), fields: 'externalIds' })}`)
+    dois.push(...s2dois(r.data))
+  } catch (e) { error = e.message || String(e) }
+  for (const s of seeds.filter((x) => x.doi).slice(0, 3)) {
+    try {
+      const r = await s2get(`${S2}/recommendations/v1/papers/forpaper/DOI:${encodeURIComponent(s.doi)}?${new URLSearchParams({ limit: '15', fields: 'externalIds' })}`)
+      dois.push(...s2dois(r.recommendedPapers))
+    } catch (e) { error = error || e.message || String(e) }
+  }
+  let papers = []
+  try { papers = dois.length ? await worksByDois(dois, 's2') : [] } catch (e) { error = error || e.message }
+  return { papers, error }
+}
+
+/** Topics most common among a list of sources (for the topic filter). */
+export function topTopics(sources, n = 8) {
+  const m = new Map()
+  for (const s of sources) if (s.topic) { const e = m.get(s.topic.id) || { ...s.topic, count: 0 }; e.count++; m.set(s.topic.id, e) }
+  return [...m.values()].sort((a, b) => b.count - a.count).slice(0, n)
 }
 
 /** Recent papers in one journal close to the topic — evidence of fit (and novelty risk). */
@@ -68,7 +173,7 @@ export async function journalRecent(journalName, query, { n = 6, sinceYears = 4 
   })
   return {
     journal: { id: src.id, name: src.display_name, issn: src.issn_l, works: src.works_count, oa: src.is_oa, apc_usd: src.apc_usd, publisher: src.host_organization_name },
-    papers: (w.results || []).map(toSource),
+    papers: tag((w.results || []).map(toSource), 'journal'),
   }
 }
 
