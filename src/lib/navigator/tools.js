@@ -16,7 +16,7 @@ export const TOOLS = [
   { key: 'contribution', stage: 'Initiate', title: 'Contribution framing', needs: [],
     blurb: 'Theoretical, empirical and practical contribution options, and how to position against recent work.' },
   { key: 'collaborators', stage: 'Initiate', title: 'Collaborators', needs: [],
-    blurb: 'Colleagues here with matching research areas or overlapping papers, and leading external authors in the literature.' },
+    blurb: 'Leading external authors in the literature (from your AI), and colleagues here with matching research areas or papers (shown by the app — never sent to the AI).' },
   { key: 'literature', stage: 'Build', title: 'Literature architecture', needs: [],
     blurb: 'Research streams, key papers in each, how they connect, and the gap your paper sits in.' },
   { key: 'methods', stage: 'Build', title: 'Methodology advisor', needs: [],
@@ -142,7 +142,7 @@ const TASKS = {
   questions: `TASK: Propose 4–6 sharpened research questions for this paper. For each: the question, why it is researchable, the gap it addresses [S#], the likely contribution, and the main risk. End with your recommendation and why.`,
   theories: `TASK: Recommend theoretical lenses. For each of 3–5 lenses: core idea, how prior work used it on this topic [S#], what it would let this paper explain, and its limits. Then recommend one primary lens (and optionally a complementary one) with reasons.`,
   contribution: `TASK: Frame the contribution. Give: (a) 2–3 theoretical contribution options, (b) empirical contribution, (c) practical/managerial contribution, (d) how to position against the closest recent work [S#] — what is new relative to it, (e) the one-sentence contribution statement you'd recommend.`,
-  collaborators: `TASK: Suggest collaborators. (a) From the FACULTY COLLEAGUES list only: who fits and why (expertise, overlapping active papers). (b) From the sources only: 3–6 leading external authors on this topic, what each is known for here [S#]. Do not suggest anyone not listed.`,
+  collaborators: `TASK: Suggest external collaborators. From the sources only: 4–8 leading authors on this topic — what each is known for here [S#], how active they are recently (from the sources' years), and what kind of collaboration could fit (co-authoring, data, methods). Do not suggest anyone who is not an author in the sources.`,
   literature: `TASK: Build the literature architecture. Identify 3–5 research streams; for each: its question, key papers [S#], main findings, and debates. Then show how the streams connect, where they disagree, and precisely where this paper's gap sits. End with a recommended reading order (10–15 sources).`,
   methods: `TASK: Advise on methodology. Summarise designs used in this stream (with exemplar papers [S#]), typical data sources and measures, analysis techniques, common weaknesses reviewers flag, and recommend a design for this paper with its main threats to validity and how to address them.`,
   assessment: `TASK: Pre-submission assessment of the ATTACHED MANUSCRIPT (the author attached the file to this chat). Assess: (1) research question and motivation, (2) theory and its use, (3) contribution — is it clear and new relative to the closest recent work [S#], (4) literature — current enough? missing streams? [S#], (5) method and evidence, (6) structure and clarity, (7) novelty risk. For each: rating (Strong / Adequate / Needs work), the specific issue, and the fix. End with the top 5 changes in priority order. If no manuscript is attached, say so and stop.`,
@@ -160,7 +160,7 @@ Prefer journals that meet the university floor (Scopus-indexed) unless there is 
 
 /**
  * The full request the researcher pastes into their own AI.
- * ctx: { topic, work?, researcher?, colleagues?, venues?, journals?, journalInfo?, reviews?, sources }
+ * ctx: { topic, work?, researcher?, venues?, journals?, journalInfo?, reviews?, sources }
  */
 export function buildRequest(toolKey, ctx) {
   const t = toolByKey(toolKey)
@@ -182,11 +182,7 @@ export function buildRequest(toolKey, ctx) {
   }
   if (ctx.researcher) lines.push(`Researcher: ${ctx.researcher.name}${ctx.researcher.research_areas ? ` · research areas: ${ctx.researcher.research_areas}` : ''}`)
   lines.push('')
-  if (ctx.colleagues?.length) {
-    lines.push('FACULTY COLLEAGUES (from the faculty research app)')
-    ctx.colleagues.forEach((c) => lines.push(`- ${c.name} (${c.department || '—'}): ${c.research_areas || 'no areas listed'}${c.papers?.length ? ` · active papers: ${c.papers.join('; ')}` : ''}`))
-    lines.push('')
-  }
+  // Colleagues' details are never included: internal matches are shown by the app itself (Collaborators tool).
   if (ctx.venues?.length) {
     lines.push("FACULTY VENUE LIBRARY (ranking/indexing — authoritative)")
     ctx.venues.forEach((v) => lines.push(`- ${v.full_name || v.name}: indexing ${v.indexing || '—'}, SJR ${v.quality || '—'}, ABS ${v.abs || '—'}${v.apc ? `, APC ${v.apc}` : ''}${v.turnaround ? `, turnaround ${v.turnaround}` : ''}${v.scope_fit_guidance ? `, scope: ${v.scope_fit_guidance}` : ''}`))
