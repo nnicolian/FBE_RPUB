@@ -1,8 +1,12 @@
 {
   "name": "fbe-rpub",
   "compatibility_date": "2024-09-23",
+  // Worker code handles only /api/* (the scholarly-search relay); all other paths are static assets with _headers.
+  "main": "worker/index.js",
   "assets": {
     "directory": "./dist",
-    "not_found_handling": "single-page-application"
+    "binding": "ASSETS",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": ["/api/*"]
   }
 }

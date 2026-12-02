@@ -2,7 +2,8 @@
 // authors, citation counts and abstracts. Everything the Research Navigator says must come from these records.
 // https://docs.openalex.org — the "mailto" parameter puts requests in OpenAlex's faster "polite pool".
 
-const BASE = 'https://api.openalex.org'
+// Through the app's own relay (worker/index.js), which adds the API key server-side and caches answers.
+const BASE = '/api/openalex'
 const MAILTO = 'nnicolian@aust.edu.lb'
 const SELECT = 'id,doi,display_name,publication_year,cited_by_count,authorships,primary_location,abstract_inverted_index,type,open_access,primary_topic'
 
@@ -156,7 +157,7 @@ export async function snowball(seeds, { refs = 25, citing = 8, sinceYears = 6 } 
 
 // Semantic Scholar (free; searches by meaning and recommends similar papers). Used to FIND papers only: every hit is
 // looked up again in OpenAlex by DOI, so all sources keep the same verified record. Busy or unavailable → skipped.
-const S2 = 'https://api.semanticscholar.org'
+const S2 = '/api/s2'
 async function s2get(url) {
   const res = await fetch(url)
   if (!res.ok) throw new Error(res.status === 429 ? 'Semantic Scholar is busy right now' : `Semantic Scholar ${res.status}`)
