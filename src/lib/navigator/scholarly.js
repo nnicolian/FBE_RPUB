@@ -6,11 +6,41 @@ const BASE = 'https://api.openalex.org'
 const MAILTO = 'nnicolian@aust.edu.lb'
 const SELECT = 'id,doi,display_name,publication_year,cited_by_count,authorships,primary_location,abstract_inverted_index,type,open_access,primary_topic'
 
+// OpenAlex allows 10 requests a second. Requests go through a small queue: at most 3 at a time, spaced out, and a
+// "429 rate limit" is retried after a pause (up to 4 times) instead of failing the whole search.
+const MAX_PARALLEL = 3
+const SPACING_MS = 150
+let active = 0
+let lastStart = 0
+const waiting = []
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
+
+async function slot() {
+  while (active >= MAX_PARALLEL) await new Promise((r) => waiting.push(r))
+  active++
+  const wait = lastStart + SPACING_MS - Date.now()
+  lastStart = Math.max(Date.now(), lastStart + SPACING_MS)
+  if (wait > 0) await sleep(wait)
+}
+function release() { active--; const next = waiting.shift(); if (next) next() }
+
 async function get(path, params) {
   const qs = new URLSearchParams({ ...params, mailto: MAILTO })
-  const res = await fetch(`${BASE}${path}?${qs}`)
-  if (!res.ok) throw new Error(`OpenAlex ${res.status}: ${await res.text().catch(() => '')}`.slice(0, 200))
-  return res.json()
+  for (let attempt = 0; ; attempt++) {
+    await slot()
+    let res
+    try { res = await fetch(`${BASE}${path}?${qs}`) } finally { release() }
+    if (res.ok) return res.json()
+    const body = await res.text().catch(() => '')
+    if (res.status === 429 && attempt < 4) {
+      if (/budget/i.test(body) && !/not affected/i.test(body)) throw new Error("OpenAlex's free daily allowance for this app is used up. Please try again tomorrow.")
+      const after = Number(res.headers.get('Retry-After')) || 1
+      await sleep(after * 1000 * (attempt + 1) + 250)
+      continue
+    }
+    if (res.status === 429) throw new Error('OpenAlex is busy right now. Please wait a minute and try again.')
+    throw new Error(`OpenAlex ${res.status}: ${body}`.slice(0, 200))
+  }
 }
 
 /** OpenAlex stores abstracts as an inverted index; rebuild the text (shortened). */
