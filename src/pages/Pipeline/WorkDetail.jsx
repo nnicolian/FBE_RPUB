@@ -17,7 +17,9 @@ import RisksTab from './tabs/RisksTab'
 import UpdatesTab from './tabs/UpdatesTab'
 import MsTab from './tabs/MsTab'
 import NavigatorWorkspace from '../../components/navigator/Navigator'
-import { FileText } from 'lucide-react'
+import { FileText, AlertTriangle } from 'lucide-react'
+import { listAttachments } from '../../lib/attachments'
+import { missingFor, PROOF_ENTITY, GATED_STATUSES } from '../../lib/acceptance'
 
 // Committee Reviews tab removed: the pipeline is self-reported, with no approvals.
 const TABS = [
@@ -43,6 +45,8 @@ export default function WorkDetail() {
   const [meetings, setMeetings] = useState([])
   const [dbCanEdit, setDbCanEdit] = useState(null)
   const [tab, setTab] = useState('overview')
+  const [proofCount, setProofCount] = useState(0)
+  const [blocked, setBlocked] = useState(null) // { status, missing } after picking a status that isn't allowed yet
   const [loading, setLoading] = useState(true)
 
   useEffect(() => { load(true) }, [id])
@@ -62,6 +66,7 @@ export default function WorkDetail() {
       supabase.from('supervision_meetings').select('*').eq('work_id', id)
     ])
     setMeetings(sm || [])
+    try { setProofCount((await listAttachments(PROOF_ENTITY, id)).length) } catch { setProofCount(0) }
     // Ask the database whether this user may edit this paper — it applies the exact
     // access rules (own papers, department for chairs, everything for the Coordinator).
     const { data: ok } = await supabase.rpc('can_write_work', { p_work: id })
@@ -84,6 +89,15 @@ export default function WorkDetail() {
     showToast(error ? `Could not save: ${error.message}` : 'Saved', error ? 'error' : 'success')
     return !error
   }
+
+  // Accepted / Published only once the paper is complete and has proof (Dean, 7 Dec 2026).
+  async function changeStatus(status) {
+    const missing = missingFor(status, work, proofCount)
+    if (missing.length) { setBlocked({ status, missing }); return }
+    setBlocked(null)
+    await patchWork({ submission_status: status })
+  }
+  const legacyMissing = GATED_STATUSES.includes(work.submission_status) ? missingFor(work.submission_status, work, proofCount) : []
 
   async function deleteWork() {
     if (!confirm(`Delete "${work.title}"? This removes the paper and everything under it (phases, sub-tasks, milestones, risks, updates, files). This cannot be undone.`)) return
@@ -108,8 +122,11 @@ export default function WorkDetail() {
           </div>
           <div className="text-right space-y-1 shrink-0">
             {canEdit ? (
-              <select className="!w-44" value={work.submission_status} onChange={e => patchWork({ submission_status: e.target.value })}>
-                {STATUSES.map(s => <option key={s} value={s}>{s}</option>)}
+              <select className="!w-44" value={work.submission_status} onChange={e => changeStatus(e.target.value)}>
+                {STATUSES.map(s => {
+                  const locked = s !== work.submission_status && missingFor(s, work, proofCount).length > 0
+                  return <option key={s} value={s}>{s}{locked ? ' (needs details)' : ''}</option>
+                })}
               </select>
             ) : <span className={`badge ${badgeClass(work.submission_status)}`}>{work.submission_status}</span>}
             <div><span className={`badge ${badgeClass(health.status)}`}>{health.status} health</span></div>
@@ -117,6 +134,29 @@ export default function WorkDetail() {
           </div>
         </div>
       </div>
+
+      {blocked && (
+        <div className="card border border-amber-200 bg-amber-50 text-sm">
+          <p className="font-semibold text-amber-800 flex items-center gap-1.5"><AlertTriangle className="h-4 w-4" /> Before this paper can be marked {blocked.status}, add:</p>
+          <ul className="list-disc ml-6 mt-1 text-amber-900">
+            {blocked.missing.map(m => <li key={m.label}>{m.label} <span className="text-amber-700/80">— {m.where} tab</span></li>)}
+          </ul>
+          <div className="mt-2 flex gap-2">
+            {(() => {
+              const TAB_OF = { 'Authors': 'authors', 'Venue & Submission': 'venue', 'Overview': 'overview', 'Deliverables & Files': 'files' }
+              const first = blocked.missing[0]
+              return <button className="btn btn-soft !py-1 !px-2 text-xs" onClick={() => setTab(TAB_OF[first.where] || 'overview')}>Go to {first.where}</button>
+            })()}
+            <button className="btn btn-ghost !py-1 !px-2 text-xs" onClick={() => setBlocked(null)}>Close</button>
+          </div>
+        </div>
+      )}
+      {!blocked && legacyMissing.length > 0 && (
+        <div className="card border border-amber-200 bg-amber-50 text-xs text-amber-900">
+          <AlertTriangle className="h-3.5 w-3.5 inline -mt-0.5 mr-1" />
+          This paper is marked {work.submission_status} but is missing: {legacyMissing.map(m => m.label).join(', ')}. {canEdit ? 'Please complete it.' : ''}
+        </div>
+      )}
 
       <div className="border-b border-slate-200 overflow-x-auto">
         <div className="flex gap-1 min-w-max">
@@ -134,7 +174,7 @@ export default function WorkDetail() {
       {tab === 'hierarchy' && <HierarchyTab work={work} phases={phases} canEdit={canEdit} onReload={() => load()} />}
       {tab === 'authors' && <AuthorsTab work={work} canEdit={canEdit} onPatch={patchWork} />}
       {tab === 'venue' && <VenueTab work={work} canEdit={canEdit} onPatch={patchWork} />}
-      {tab === 'files' && <FilesTab work={work} deliverables={deliverables} canEdit={canEdit} onReload={() => load()} />}
+      {tab === 'files' && <FilesTab work={work} deliverables={deliverables} canEdit={canEdit} onReload={() => load()} onProofChange={setProofCount} />}
       {tab === 'finance' && <FinanceTab work={work} costEntries={costEntries} canEdit={canEdit} onPatch={patchWork} onReload={() => load()} />}
       {tab === 'milestones' && <MilestonesTab work={work} milestones={milestones} canEdit={canEdit} onReload={() => load()} />}
       {tab === 'risks' && <RisksTab work={work} risks={risks} canEdit={canEdit} onReload={() => load()} />}

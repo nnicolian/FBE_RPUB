@@ -4,11 +4,12 @@ import { useToast } from '../../../context/ToastContext'
 import { supabase } from '../../../lib/supabaseClient'
 import { badgeClass } from '../../../lib/health'
 import FileList from '../../../components/FileList'
-import { Pencil } from 'lucide-react'
+import { Pencil, BadgeCheck } from 'lucide-react'
+import { PROOF_ENTITY } from '../../../lib/acceptance'
 
 const STATUSES = ['Not Started', 'In Progress', 'Completed', 'Blocked']
 
-export default function FilesTab({ work, deliverables, canEdit, onReload }) {
+export default function FilesTab({ work, deliverables, canEdit, onReload, onProofChange }) {
   const { showToast } = useToast()
   const [editingId, setEditingId] = useState(null)
   async function saveRow(table, id, fields) {
@@ -34,6 +35,11 @@ export default function FilesTab({ work, deliverables, canEdit, onReload }) {
 
   return (
     <div className="space-y-4">
+      <div className="card">
+        <h3 className="font-bold mb-1 flex items-center gap-1.5"><BadgeCheck className="h-4 w-4 text-emerald-600" /> Acceptance proof</h3>
+        <p className="text-xs text-slate-500 mb-1">The editor&apos;s acceptance email or letter (PDF, saved email, image or Word). Required before the paper can be marked Accepted or Published.</p>
+        <FileList entityType={PROOF_ENTITY} entityId={work.id} canEdit={canEdit} onChange={onProofChange} />
+      </div>
       <div className="card">
         <h3 className="font-bold mb-2">Research-Level Files</h3>
         <FileList entityType="work" entityId={work.id} canEdit={canEdit} />

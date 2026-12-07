@@ -6,7 +6,7 @@ import { Paperclip, X } from 'lucide-react'
 // Drop-in file list + uploader for any entity (work, phase, task, subtask,
 // deliverable, cost_entry, review_round). Requires a Supabase Storage
 // bucket named "attachments" to exist (see README).
-export default function FileList({ entityType, entityId, canEdit = true }) {
+export default function FileList({ entityType, entityId, canEdit = true, onChange }) {
   const { profile } = useAuth()
   const [files, setFiles] = useState([])
   const [busy, setBusy] = useState(false)
@@ -16,7 +16,9 @@ export default function FileList({ entityType, entityId, canEdit = true }) {
 
   async function load() {
     try {
-      setFiles(await listAttachments(entityType, entityId))
+      const list = await listAttachments(entityType, entityId)
+      setFiles(list)
+      onChange?.(list.length)
     } catch (e) { /* bucket may not exist yet; fail quietly in UI */ }
   }
 
