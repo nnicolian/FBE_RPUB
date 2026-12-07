@@ -93,7 +93,7 @@ export default function VenueTab({ work, canEdit, onPatch }) {
             <div><label>Target Submission</label><input type="date" value={draft.target_submission} onChange={e => set('target_submission', e.target.value)} /></div>
             <div><label>Actual Submission</label><input type="date" value={draft.actual_submission} onChange={e => set('actual_submission', e.target.value)} /></div>
             <div><label>Publication Date</label><input type="date" value={draft.published_on} onChange={e => set('published_on', e.target.value)} /></div>
-            <div className="col-span-2"><label>DOI</label><input value={draft.doi} onChange={e => set('doi', e.target.value)} placeholder="10.xxxx/…" /></div>
+            <div className="col-span-2"><label>DOI or publication link</label><input value={draft.doi} onChange={e => set('doi', e.target.value)} placeholder="10.xxxx/… or https://…" /></div>
           </div>
           <div><label>Venue Selection Rationale</label><textarea value={draft.venue_selection_rationale} onChange={e => set('venue_selection_rationale', e.target.value)} /></div>
           <div className="flex flex-wrap gap-4">
@@ -133,7 +133,7 @@ export default function VenueTab({ work, canEdit, onPatch }) {
                 <tr><th>Actual Submission</th><td>{work.actual_submission || '—'}</td></tr>
                 <tr><th>Status</th><td><span className={`badge ${badgeClass(work.submission_status)}`}>{work.submission_status}</span></td></tr>
                 <tr><th>Publication Date</th><td>{work.published_on || '—'}</td></tr>
-                <tr><th>DOI</th><td>{work.doi ? <a className="text-brand underline" href={`https://doi.org/${work.doi.replace(/^https?:\/\/(dx\.)?doi\.org\//, '')}`} target="_blank" rel="noreferrer">{work.doi}</a> : '—'}</td></tr>
+                <tr><th>DOI or link</th><td>{work.doi ? <a className="text-brand underline" href={/^https?:\/\//i.test(work.doi) && !/doi\.org\//i.test(work.doi) ? work.doi : `https://doi.org/${work.doi.replace(/^https?:\/\/(dx\.)?doi\.org\//, '')}`} target="_blank" rel="noreferrer">{work.doi}</a> : '—'}</td></tr>
               </tbody></table>
             </div>
           </div>
