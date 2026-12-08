@@ -6,6 +6,8 @@
 export const PROOF_ENTITY = 'acceptance_proof'
 export const GATED_STATUSES = ['Accepted', 'Published']
 
+import { publicationKind } from './workOptions'
+
 const filled = v => (Array.isArray(v) ? v.length > 0 : String(v ?? '').trim() !== '')
 
 // Each check: [label shown to the user, where to fill it in, test].
@@ -13,7 +15,8 @@ const ACCEPTED_CHECKS = [
   ['Lead / primary author', 'Authors', w => filled(w.lead)],
   ['Author order', 'Authors', w => filled(w.author_order)],
   ['Venue (journal or conference)', 'Venue & Submission', w => filled(w.venue)],
-  ['Venue quality (Q1–Q4 / Conference)', 'Venue & Submission', w => filled(w.venue_quality)],
+  // Conference papers have no ranking, so only journal (and other) outputs need a Q1–Q4 quality.
+  ['Venue quality (Q1–Q4)', 'Venue & Submission', w => publicationKind(w) === 'Conference' || filled(w.venue_quality)],
   ['Research type', 'Overview', w => filled(w.research_type)],
   ['KPI category', 'Overview', w => filled(w.kpi_category)],
   ['Actual submission date', 'Venue & Submission', w => filled(w.actual_submission)],

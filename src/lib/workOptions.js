@@ -62,3 +62,15 @@ export const collaborationLabel = (list) => {
   if (l.includes(INDEPENDENT)) return 'None — independent research'
   return l.length ? l.map((v) => COLLABORATION_TYPES.find((t) => t.value === v)?.label || v).join(', ') : 'Not recorded'
 }
+
+// Journal vs conference outputs (Research Coordinator, 8 Dec 2026). Conference papers carry no
+// ranking (no Q1–Q4 / ABS): their venue quality is simply "Conference". How each kind counts
+// toward the KPI is set by the university Research Committee.
+export const PUBLICATION_KINDS = ['Journal', 'Conference', 'Other']
+export const isConferenceType = (researchType) => /conference/i.test(researchType || '')
+export function publicationKind(w) {
+  if (isConferenceType(w?.research_type) || w?.venue_quality === 'Conference') return 'Conference'
+  if (w?.research_type === 'Journal Article') return 'Journal'
+  return 'Other'
+}
+export const JOURNAL_QUALITIES = ['Q1', 'Q2', 'Q3', 'Q4']

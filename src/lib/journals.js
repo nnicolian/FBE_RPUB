@@ -36,10 +36,15 @@ export function venueWarnings(work, venue) {
   const w = []
   if (!work.venue || work.venue === 'N/A') return ['No target venue chosen yet (sub-task 1.2).']
   const scopus = venue ? isScopus(venue) : !!work.scopus_indexed
+  // Conference papers carry no ranking (no quartile / ABS checks).
+  if (/conference/i.test(work.research_type || '') || work.venue_quality === 'Conference' || venue?.type === 'Conference') {
+    if (!scopus) w.push('Proceedings not confirmed as Scopus-indexed. How conference papers count is set by the Research Committee.')
+    if (work.kpi_category === 'MS Student') w.push('MS papers are expected to target a journal (MS guidelines).')
+    return w
+  }
   if (!scopus) w.push('Not confirmed as Scopus-indexed — only Scopus-indexed publications count toward the Faculty KPI.')
   const q = work.venue_quality || venue?.quality
   if (q === 'Q4') w.push('Q4 counts toward the KPI but is not encouraged; Q1–Q2 are preferred.')
-  if (q === 'Conference') w.push('Conference papers count only if published in Scopus-indexed proceedings.')
   const g = absGrade(venue?.abs)
   if (g === '1') w.push('ABS 1 is the minimum; ABS 2* and above is the preferred benchmark for business journals.')
   if (work.kpi_category === 'MS Student') {

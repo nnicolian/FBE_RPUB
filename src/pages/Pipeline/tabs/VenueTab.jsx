@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react'
 import { supabase } from '../../../lib/supabaseClient'
 import { badgeClass } from '../../../lib/health'
 import { JOURNAL_FIELDS, quartileTarget, absTarget, isScopus, venueWarnings } from '../../../lib/journals'
+import { isConferenceType, JOURNAL_QUALITIES } from '../../../lib/workOptions'
 import { scimagoSearch, SCOPUS_SOURCES, ABS_GUIDE } from '../../../lib/journalLinks'
 import { AlertTriangle, Check, CheckCircle2, Circle, ExternalLink, Pencil } from 'lucide-react'
 
@@ -18,7 +19,7 @@ function TargetBadges({ quality, abs }) {
 
 function draftFrom(work) {
   return {
-    venue: work.venue || '', venue_quality: work.venue_quality || '', manuscript_id: work.manuscript_id || '',
+    venue: work.venue || '', venue_quality: isConferenceType(work.research_type) ? 'Conference' : (work.venue_quality || ''), manuscript_id: work.manuscript_id || '',
     target_submission: work.target_submission || '', actual_submission: work.actual_submission || '',
     venue_selection_rationale: work.venue_selection_rationale || '',
     scope_match_confirmed: !!work.scope_match_confirmed, author_guidelines_reviewed: !!work.author_guidelines_reviewed,
@@ -40,12 +41,14 @@ export default function VenueTab({ work, canEdit, onPatch }) {
     || (v.full_name || '').toLowerCase() === String(name || '').toLowerCase()) || null
   const venue = find(work.venue)
   const draftVenue = find(draft.venue)
+  // Conference papers carry no ranking (Research Coordinator, 8 Dec 2026).
+  const isConf = isConferenceType(work.research_type) || work.venue_quality === 'Conference'
   const set = (k, v) => setDraft(d => ({ ...d, [k]: v }))
 
   // Picking a listed journal fills in its quartile and Scopus status.
   function chooseVenue(name) {
     const v = find(name)
-    setDraft(d => ({ ...d, venue: name, ...(v ? { venue_quality: v.quality || d.venue_quality, scopus_indexed: isScopus(v) } : {}) }))
+    setDraft(d => ({ ...d, venue: name, ...(v ? { venue_quality: isConferenceType(work.research_type) ? 'Conference' : (v.quality || d.venue_quality), scopus_indexed: isScopus(v) } : {}) }))
   }
 
   async function save() {
@@ -83,12 +86,16 @@ export default function VenueTab({ work, canEdit, onPatch }) {
             </div>
           </div>
           <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-            <div>
-              <label>Venue Quality</label>
-              <select value={draft.venue_quality} onChange={e => set('venue_quality', e.target.value)}>
-                <option value="">—</option>{['Q1', 'Q2', 'Q3', 'Q4', 'Conference'].map(q => <option key={q}>{q}</option>)}
-              </select>
-            </div>
+            {isConferenceType(work.research_type) ? (
+              <div><label>Venue Quality</label><p className="text-sm text-slate-500 pt-2">Conference — no ranking</p></div>
+            ) : (
+              <div>
+                <label>Venue Quality</label>
+                <select value={draft.venue_quality} onChange={e => set('venue_quality', e.target.value)}>
+                  <option value="">—</option>{[...JOURNAL_QUALITIES, ...(draft.venue_quality === 'Conference' ? ['Conference'] : [])].map(q => <option key={q}>{q}</option>)}
+                </select>
+              </div>
+            )}
             <div><label>Manuscript ID</label><input value={draft.manuscript_id} onChange={e => set('manuscript_id', e.target.value)} /></div>
             <div><label>Target Submission</label><input type="date" value={draft.target_submission} onChange={e => set('target_submission', e.target.value)} /></div>
             <div><label>Actual Submission</label><input type="date" value={draft.actual_submission} onChange={e => set('actual_submission', e.target.value)} /></div>
@@ -116,7 +123,7 @@ export default function VenueTab({ work, canEdit, onPatch }) {
               <h3 className="font-bold mb-2">Venue</h3>
               <table><tbody>
                 <tr><th>Target Venue</th><td>{work.venue || '—'}</td></tr>
-                <tr><th>Targeting</th><td><TargetBadges quality={work.venue_quality || venue?.quality} abs={venue?.abs} />{!venue && !work.venue_quality && '—'}</td></tr>
+                <tr><th>Targeting</th><td>{isConf ? 'Conference — no ranking' : <><TargetBadges quality={work.venue_quality || venue?.quality} abs={venue?.abs} />{!venue && !work.venue_quality && '—'}</>}</td></tr>
                 <tr><th>Scopus-indexed</th><td>{work.scopus_indexed ? <span className="inline-flex items-center gap-1"><Check className="h-4 w-4 text-success-600" /> Yes — counts toward the KPI once published</span> : 'Not confirmed'}</td></tr>
                 <tr><th>Field</th><td>{venue?.field || '—'}</td></tr>
                 <tr><th>Publisher</th><td>{venue?.publisher || '—'}</td></tr>
