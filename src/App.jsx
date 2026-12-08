@@ -6,6 +6,7 @@ import PipelineList from './pages/Pipeline/PipelineList'
 import WorkDetail from './pages/Pipeline/WorkDetail'
 import Reports from './pages/Reports'
 import PartTime from './pages/PartTime'
+import SurveyReport from './pages/SurveyReport'
 import Survey from './pages/Survey'
 import VenueLibrary from './pages/VenueLibrary'
 import Calendar from './pages/Calendar'
@@ -53,6 +54,9 @@ export default function App() {
       } />
       <Route path="/part-time" element={
         <ProtectedRoute roles={['admin', 'research_admin']}><Layout><PartTime /></Layout></ProtectedRoute>
+      } />
+      <Route path="/survey-report" element={
+        <ProtectedRoute roles={['admin', 'research_admin', 'dean', 'chair']}><Layout><SurveyReport /></Layout></ProtectedRoute>
       } />
       <Route path="/admin" element={
         <ProtectedRoute roles={['admin']}><Layout><AdminHome /></Layout></ProtectedRoute>

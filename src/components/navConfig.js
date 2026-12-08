@@ -1,5 +1,5 @@
 import {
-  LayoutDashboard, BookOpen, BarChart3, Landmark, Wrench, CalendarDays, Users, Handshake, Settings, Compass,
+  LayoutDashboard, BookOpen, BarChart3, Landmark, Wrench, CalendarDays, Users, Handshake, Settings, Compass, PieChart,
 } from 'lucide-react'
 
 // Sidebar menu, grouped like SAIP / FIP. `roles: null` = everyone signed in.
@@ -16,6 +16,7 @@ export const NAV_ITEMS = [
   { to: '/calendar', label: 'Research Calendar', icon: CalendarDays, group: 'Library', roles: null },
   { to: '/committee', label: 'Research Committee', icon: Users, group: 'Governance', roles: ['admin', 'research_admin', 'dean'] },
   { to: '/part-time', label: 'Faculty Survey', icon: Handshake, group: 'Governance', roles: ['admin', 'research_admin'] },
+  { to: '/survey-report', label: 'Survey Report', icon: PieChart, group: 'Governance', roles: ['admin', 'research_admin', 'dean', 'chair'] },
   { to: '/admin', label: 'Configuration', icon: Settings, group: 'Administration', roles: ['admin'] },
 ]
 
