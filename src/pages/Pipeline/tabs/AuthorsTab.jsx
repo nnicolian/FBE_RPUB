@@ -1,18 +1,19 @@
 import { useState } from 'react'
 import { Pencil } from 'lucide-react'
+import CoauthorsInput, { cleanNames } from '../../../components/CoauthorsInput'
 
 export default function AuthorsTab({ work, canEdit, onPatch }) {
   const [editing, setEditing] = useState(false)
   const [draft, setDraft] = useState({
     lead: work.lead || '', corresponding: work.corresponding || '',
-    author_order: work.author_order || '', coauthors: (work.coauthors || []).join(', '),
+    author_order: work.author_order || '', coauthors: [...(work.coauthors || [])],
     abstract: work.abstract || ''
   })
 
   function save() {
     onPatch({
       lead: draft.lead, corresponding: draft.corresponding, author_order: draft.author_order,
-      coauthors: draft.coauthors.split(',').map(s => s.trim()).filter(Boolean),
+      coauthors: cleanNames(draft.coauthors),
       abstract: draft.abstract
     })
     setEditing(false)
@@ -23,7 +24,7 @@ export default function AuthorsTab({ work, canEdit, onPatch }) {
       <div className="card">
         <div className="flex justify-between items-center mb-2">
           <h3 className="font-bold">Authorship</h3>
-          {canEdit && !editing && <button className="btn btn-ghost !py-1 !px-2 text-xs" onClick={() => setEditing(true)}><Pencil className="h-3.5 w-3.5" /> Edit</button>}
+          {canEdit && !editing && <button className="btn btn-ghost !py-1 !px-2 text-xs" onClick={() => { setDraft(d => ({ ...d, coauthors: [...(work.coauthors || [])] })); setEditing(true) }}><Pencil className="h-3.5 w-3.5" /> Edit</button>}
         </div>
         {!editing ? (
           <table>
@@ -37,7 +38,7 @@ export default function AuthorsTab({ work, canEdit, onPatch }) {
         ) : (
           <div className="space-y-2">
             <div><label>Lead / Primary Author</label><input value={draft.lead} onChange={e => setDraft(d => ({ ...d, lead: e.target.value }))} /></div>
-            <div><label>Co-authors (comma-separated)</label><input value={draft.coauthors} onChange={e => setDraft(d => ({ ...d, coauthors: e.target.value }))} /></div>
+            <CoauthorsInput value={draft.coauthors} onChange={v => setDraft(d => ({ ...d, coauthors: v }))} />
             <div><label>Corresponding Author</label><input value={draft.corresponding} onChange={e => setDraft(d => ({ ...d, corresponding: e.target.value }))} /></div>
             <div><label>Author Order</label><input value={draft.author_order} onChange={e => setDraft(d => ({ ...d, author_order: e.target.value }))} /></div>
             <div className="flex gap-2"><button className="btn btn-blue" onClick={save}>Save</button><button className="btn btn-ghost" onClick={() => setEditing(false)}>Cancel</button></div>

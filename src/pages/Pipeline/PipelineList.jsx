@@ -4,14 +4,15 @@ import { supabase } from '../../lib/supabaseClient'
 import { badgeClass } from '../../lib/health'
 import { useAuth } from '../../context/AuthContext'
 import { canCreateWork, canSeeAllWorks } from '../../lib/roles'
-import { STAGES, KPI_CATEGORIES } from '../../lib/workOptions'
+import { STAGES, KPI_CATEGORIES, PUBLICATION_KINDS, JOURNAL_QUALITIES, isConferenceType, publicationKind } from '../../lib/workOptions'
+import CoauthorsInput, { cleanNames } from '../../components/CoauthorsInput'
 import PageHeader from '../../components/PageHeader'
 import { BookOpen } from 'lucide-react'
 
 const EMPTY_WORK = {
   title: '', department: '', research_type: 'Journal Article', submission_status: 'Pre-Submission',
   lead: '', corresponding: '', venue: '', venue_quality: '', academic_year: '', ethics: 'N/A', kpi_category: 'FT Independent',
-  student_name: '', supervisor: ''
+  student_name: '', supervisor: '', coauthors: []
 }
 const RESEARCH_TYPES = ['Journal Article', 'Conference Abstract', 'Conference Full Paper', 'Extended Paper / Book Chapter', 'Book', 'Book Chapter', 'Case Study', 'Working Paper', 'Technical / Policy Report', 'Other']
 
@@ -23,7 +24,7 @@ export default function PipelineList() {
   const [departments, setDepartments] = useState([])
   const [filters, setFilters] = useState({
     q: '', department: searchParams.get('department') || '', status: searchParams.get('status') || '',
-    stage: searchParams.get('stage') || '', lead: searchParams.get('lead') || '', maturity: searchParams.get('maturity') || ''
+    stage: searchParams.get('stage') || '', kind: searchParams.get('kind') || '', lead: searchParams.get('lead') || '', maturity: searchParams.get('maturity') || ''
   })
   const [showNew, setShowNew] = useState(false)
   const [draft, setDraft] = useState(EMPTY_WORK)
@@ -61,9 +62,12 @@ export default function PipelineList() {
     if (isMs && (!draft.student_name.trim() || !draft.supervisor)) { setCreateError('For an MS paper, enter the student and choose the supervisor.'); return }
     setCreating(true); setCreateError(null)
     // MS papers: the student is first author and the supervisor co-author (Appendix 5).
+    const extra = cleanNames(draft.coauthors)
+    // Conference papers have no ranking: their venue quality is always "Conference".
+    const venue_quality = isConferenceType(draft.research_type) ? 'Conference' : draft.venue_quality
     const row = isMs
-      ? { ...draft, lead: draft.student_name.trim(), coauthors: [draft.supervisor], student_name: draft.student_name.trim() }
-      : { ...draft, student_name: '', supervisor: '' }
+      ? { ...draft, venue_quality, lead: draft.student_name.trim(), coauthors: cleanNames([draft.supervisor, ...extra]), student_name: draft.student_name.trim() }
+      : { ...draft, venue_quality, coauthors: extra.filter(n => n !== draft.lead.trim()), student_name: '', supervisor: '' }
     const { data, error } = await supabase.from('works').insert({
       ...row, departments: [draft.department], created_by: profile?.id
     }).select().single()
@@ -113,6 +117,7 @@ export default function PipelineList() {
     (!filters.department || w.department === filters.department || (w.departments || []).includes(filters.department)) &&
     (!filters.status || w.submission_status === filters.status) &&
     (!filters.stage || w.stage === filters.stage) &&
+    (!filters.kind || publicationKind(w) === filters.kind) &&
     (!filters.lead || w.lead === filters.lead || (w.coauthors || []).includes(filters.lead)) &&
     (!filters.maturity || (w.research_maturity || 'Not Classified') === filters.maturity)
   )
@@ -141,6 +146,10 @@ export default function PipelineList() {
           {STAGES.map(s =>
             <option key={s} value={s}>{s}</option>)}
         </select>
+        <select className="!w-48" value={filters.kind} onChange={e => setFilters(f => ({ ...f, kind: e.target.value }))}>
+          <option value="">Journals & conferences</option>
+          {PUBLICATION_KINDS.map(k => <option key={k} value={k}>{k === 'Other' ? 'Other outputs' : `${k} papers`}</option>)}
+        </select>
         {(filters.lead || filters.maturity) && (
           <span className="text-xs text-slate-500">
             {filters.lead && <>Lead/co-author: <strong>{filters.lead}</strong> </>}
@@ -167,7 +176,7 @@ export default function PipelineList() {
             <div><label>Corresponding Author</label><input value={draft.corresponding} onChange={e => setDraft(d => ({ ...d, corresponding: e.target.value }))} /></div>
             <div>
               <label>Research Type</label>
-              <select value={draft.research_type} onChange={e => setDraft(d => ({ ...d, research_type: e.target.value }))}>
+              <select value={draft.research_type} onChange={e => { const t = e.target.value; setDraft(d => ({ ...d, research_type: t, venue_quality: isConferenceType(t) ? 'Conference' : (d.venue_quality === 'Conference' ? '' : d.venue_quality) })) }}>
                 {RESEARCH_TYPES.map(t => <option key={t}>{t}</option>)}
               </select>
             </div>
@@ -196,19 +205,27 @@ export default function PipelineList() {
                 {years.map(y => <option key={y.id} value={y.name}>{y.name}</option>)}
               </select>
             </div>
-            <div><label>Target Venue</label><input value={draft.venue} onChange={e => setDraft(d => ({ ...d, venue: e.target.value }))} placeholder="N/A if not yet decided" /></div>
-            <div>
-              <label>Venue Quality</label>
-              <select value={draft.venue_quality} onChange={e => setDraft(d => ({ ...d, venue_quality: e.target.value }))}>
-                <option value="">—</option>{['Q1', 'Q2', 'Q3', 'Q4', 'Conference'].map(q => <option key={q}>{q}</option>)}
-              </select>
-            </div>
+            <div><label>{isConferenceType(draft.research_type) ? 'Target Conference' : 'Target Venue'}</label><input value={draft.venue} onChange={e => setDraft(d => ({ ...d, venue: e.target.value }))} placeholder="N/A if not yet decided" /></div>
+            {isConferenceType(draft.research_type) ? (
+              <div><label>Venue Quality</label><p className="text-sm text-slate-500 pt-2">Conference — no ranking needed</p></div>
+            ) : (
+              <div>
+                <label>Venue Quality</label>
+                <select value={draft.venue_quality} onChange={e => setDraft(d => ({ ...d, venue_quality: e.target.value }))}>
+                  <option value="">—</option>{JOURNAL_QUALITIES.map(q => <option key={q}>{q}</option>)}
+                </select>
+              </div>
+            )}
             <div>
               <label>Ethics Status</label>
               <select value={draft.ethics} onChange={e => setDraft(d => ({ ...d, ethics: e.target.value }))}>
                 {['N/A', 'Pending', 'Approved'].map(s => <option key={s}>{s}</option>)}
               </select>
             </div>
+          </div>
+          <div className="md:w-1/2">
+            <CoauthorsInput value={draft.coauthors} onChange={v => setDraft(d => ({ ...d, coauthors: v }))}
+              label={draft.kpi_category === 'MS Student' ? 'Other co-authors (besides the supervisor)' : 'Co-authors'} />
           </div>
           <div>
             <label>Pipeline (phases and sub-tasks)</label>
@@ -236,7 +253,7 @@ export default function PipelineList() {
       <div className="card">
         {loading ? <p className="text-slate-400 text-sm">Loading…</p> : (
           <table>
-            <thead><tr><th>Title</th><th>Department</th><th>Lead</th><th>Phase</th><th>Venue</th><th>Status</th><th></th></tr></thead>
+            <thead><tr><th>Title</th><th>Department</th><th>Lead</th><th>Phase</th><th>Type</th><th>Venue</th><th>Status</th><th></th></tr></thead>
             <tbody>
               {filtered.map(w => (
                 <tr key={w.id}>
@@ -244,12 +261,13 @@ export default function PipelineList() {
                   <td>{w.department}</td>
                   <td>{w.lead}</td>
                   <td>{w.stage || '—'}</td>
+                  <td><span className={`badge ${publicationKind(w) === 'Conference' ? 'badge-purple' : publicationKind(w) === 'Journal' ? 'badge-green' : 'badge-gray'}`}>{publicationKind(w)}</span></td>
                   <td>{w.venue || '—'}</td>
                   <td><span className={`badge ${badgeClass(w.submission_status)}`}>{w.submission_status}</span></td>
                   <td><button className="btn btn-ghost !py-1 !px-2 text-xs" onClick={() => nav(`/pipeline/${w.id}`)}>Open</button></td>
                 </tr>
               ))}
-              {filtered.length === 0 && <tr><td colSpan={7} className="text-center text-slate-400 py-6">No works match these filters.</td></tr>}
+              {filtered.length === 0 && <tr><td colSpan={8} className="text-center text-slate-400 py-6">No works match these filters.</td></tr>}
             </tbody>
           </table>
         )}

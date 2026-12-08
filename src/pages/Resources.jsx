@@ -8,7 +8,7 @@ import { Markdown } from '../lib/markdown'
 import { scimagoSearch, SCOPUS_SOURCES, ABS_GUIDE } from '../lib/journalLinks'
 import FileList from '../components/FileList'
 import PageHeader from '../components/PageHeader'
-import { BarChart3, BookOpen, ExternalLink, FileText, Landmark, Pencil, Printer, Puzzle, Search, Star, Wrench } from 'lucide-react'
+import { BarChart3, BookOpen, Compass, ExternalLink, FileText, Landmark, Pencil, Printer, Puzzle, Search, Star, Wrench } from 'lucide-react'
 
 // Tools, Resources & Techniques (Research Strategy §2): external tools, the strategy
 // documents, the journal targeting list, and original files shared by the Coordinator.
@@ -18,6 +18,7 @@ const RESOURCE_FILES_ID = '00000000-0000-0000-0000-00000000f11e' // fixed id for
 const TOOLS = [
   { icon: BarChart3, name: 'Scimago Journal Rank (SJR)', what: 'Free tool for finding Scopus-indexed journals by field, quartile (Q1–Q4) and h-index.', when: 'Choosing and verifying a target journal (sub-task 1.2).', links: [['Open Scimago', 'https://www.scimagojr.com/']] },
   { icon: Search, name: 'Scopus Sources', what: 'The authoritative list of Scopus-indexed journals and proceedings. Only Scopus-indexed publications count toward the Faculty KPI.', when: 'Confirming current Scopus status before submitting.', links: [['Open Scopus Sources', SCOPUS_SOURCES]] },
+  { icon: Compass, name: 'Springer Nature Journal Finder', what: 'Search and browse Springer Nature journals by subject and keywords, with each journal\'s scope, metrics and submission information.', when: 'Shortlisting candidate journals for a paper (sub-task 1.2) — then verify Scopus status and quartile.', links: [['Open the Journal Finder', 'https://link.springer.com/journals?lid=4klm8jn6eda8&cep-id=67c2208ee8bed600559a2624']] },
   { icon: Star, name: 'ABS Academic Journal Guide', what: 'Chartered ABS star ratings (1–4*) for business and management journals; ABS 2* and above is the preferred benchmark. Free registration required.', when: 'Confirming a journal\'s quality rating.', links: [['Open the AJG', ABS_GUIDE]] },
   { icon: BookOpen, name: 'Zotero / Mendeley', what: 'Recommended reference managers for building long-term citation libraries. Import references from Google Scholar with one click.', when: 'Literature review (sub-task 2.1) and formatting (3.3).', links: [['Zotero (free)', 'https://www.zotero.org/download/'], ['Mendeley', 'https://www.mendeley.com/download-reference-manager/']] },
   { icon: Puzzle, name: 'Rapid Journal Quality Check', what: 'Browser extension that shows journal rankings (SJR, ABS, ABDC…) and h-index next to Google Scholar results.', when: 'Scanning the literature and spotting strong sources and venues.', links: [['Add to Chrome / Edge', 'https://chromewebstore.google.com/detail/mfkbhgdamgfcifnhcdebfahkgnbkagmo']] }
