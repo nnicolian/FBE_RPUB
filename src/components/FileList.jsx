@@ -30,7 +30,14 @@ export default function FileList({ entityType, entityId, canEdit = true, onChang
       await uploadAttachment(entityType, entityId, file, profile?.id)
       await load()
     } catch (err) {
-      setError('Upload failed — has the "attachments" storage bucket been created in Supabase yet?')
+      // Show the real reason (permission, file too large, file type not allowed, missing bucket…).
+      const msg = String(err?.message || err?.error || err || '')
+      const hint = /bucket not found/i.test(msg) ? ' — the "attachments" storage bucket is missing in Supabase.'
+        : /row-level security|unauthorized|not allowed|permission/i.test(msg) ? ' — you don’t have permission to add files to this paper, or file storage permissions are not set up.'
+        : /payload too large|exceeded the maximum|too large/i.test(msg) ? ' — the file is too large.'
+        : /mime|type .* not supported/i.test(msg) ? ' — this file type is not allowed.'
+        : ''
+      setError(`Upload failed${msg ? `: ${msg}` : ''}${hint}`)
     }
     setBusy(false)
     e.target.value = ''
